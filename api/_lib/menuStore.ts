@@ -7,6 +7,7 @@ import {
   DEFAULT_SETTINGS,
 } from "../../shared/menu";
 import { byOrder } from "../../shared/pricing";
+import { normalizeOpeningHours } from "../../shared/hours";
 import type { Addon, Category, Menu, MenuItem, Settings } from "../../shared/types";
 
 let seededOnce = false;
@@ -91,6 +92,17 @@ export function toSettings(d: Document | null): Settings {
     hours: pick("hours"),
     pixKey: pick("pixKey"),
     pixQr: pick("pixQr"),
+    // Registro antigo sem horário estruturado → padrão ter–dom 18h–23h.
+    openingHours: normalizeOpeningHours(s.openingHours),
+    // Estrutura de entrega desligada enquanto não houver dado real no banco.
+    deliveryFee:
+      typeof s.deliveryFee === "number" && Number.isFinite(s.deliveryFee) && s.deliveryFee >= 0
+        ? s.deliveryFee
+        : null,
+    deliveryTime: text(s.deliveryTime),
+    deliveryArea: text(s.deliveryArea),
+    pickupEnabled: s.pickupEnabled === true,
+    storeAddress: text(s.storeAddress),
   };
 }
 

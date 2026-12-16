@@ -1,6 +1,7 @@
 import { ICON_NAMES } from "../../shared/types";
 import type { Addon, Category, IconName, MenuItem, Settings } from "../../shared/types";
 import { round2 } from "../../shared/pricing";
+import { isValidTime, normalizeOpeningHours } from "../../shared/hours";
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -146,6 +147,34 @@ export function parseSettings(raw: unknown): Parsed<Settings> {
   const qr = image(b.pixQr);
   if (qr === null) return fail("Imagem do QR code inválida");
 
+  // Horário estruturado: ausente (painel antigo) → padrão ter–dom 18h–23h.
+  // Presente mas inválido → erro, pra não salvar horário quebrado sem perceber.
+  let openingHours = normalizeOpeningHours(undefined);
+  if (b.openingHours !== undefined && b.openingHours !== null) {
+    const oh = asBody(b.openingHours);
+    const days = Array.isArray(oh.days)
+      ? [...new Set(oh.days.filter((d) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6))]
+      : [];
+    if (days.length === 0) return fail("Escolha pelo menos um dia de funcionamento");
+    if (!isValidTime(oh.openTime) || !isValidTime(oh.closeTime)) {
+      return fail("Horário de abertura/fechamento inválido");
+    }
+    if (oh.openTime === oh.closeTime) return fail("Abertura e fechamento não podem ser iguais");
+    openingHours = {
+      days: (days as number[]).sort((a, z) => a - z),
+      openTime: oh.openTime,
+      closeTime: oh.closeTime,
+    };
+  }
+
+  // Estrutura de entrega: vazia/desligada por padrão. Taxa só entra se
+  // for um valor válido; vazio continua null (nada aparece no checkout).
+  let deliveryFee: number | null = null;
+  if (b.deliveryFee !== null && b.deliveryFee !== undefined && String(b.deliveryFee).trim() !== "") {
+    deliveryFee = money(b.deliveryFee);
+    if (deliveryFee === null) return fail("Taxa de entrega inválida");
+  }
+
   return {
     ok: true,
     value: {
@@ -161,6 +190,12 @@ export function parseSettings(raw: unknown): Parsed<Settings> {
       hours: str(b.hours, 400),
       pixKey: str(b.pixKey, 300),
       pixQr: qr,
+      openingHours,
+      deliveryFee,
+      deliveryTime: str(b.deliveryTime, 80),
+      deliveryArea: str(b.deliveryArea, 300),
+      pickupEnabled: b.pickupEnabled === true,
+      storeAddress: str(b.storeAddress, 200),
     },
   };
 }
