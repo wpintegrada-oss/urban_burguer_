@@ -1,12 +1,13 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle, Minus, Plus, Trash2, MessageCircle } from "lucide-react";
+import { CheckCircle, Clock, Minus, Plus, Trash2, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { PAYMENT_METHODS } from "@shared/menu";
 import { brl, effectivePrice, unitPriceOf } from "@shared/pricing";
 import { buildOrderMessage, whatsappLink } from "@shared/whatsapp";
-import type { CreateOrderInput, Order, PaymentMethod } from "@shared/types";
+import type { CreateOrderInput, DeliveryType, Order, PaymentMethod } from "@shared/types";
+import { storeStatus } from "@shared/hours";
 import { apiPost } from "@/lib/api";
 import { useCart } from "@/lib/cart";
 import { useMenu } from "@/lib/menu";
@@ -93,6 +94,25 @@ export function CartDrawer() {
   const { index, settings } = useMenu();
   const [form, setForm] = useState<FormState>(EMPTY);
   const [placed, setPlaced] = useState<Order | null>(null);
+  const [deliveryType, setDeliveryType] = useState<DeliveryType>("entrega");
+  const [now, setNow] = useState(() => new Date());
+
+  // Reavalia aberto/fechado a cada 30s enquanto o carrinho estiver aberto.
+  useEffect(() => {
+    if (!cart.open) return;
+    setNow(new Date());
+    const t = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(t);
+  }, [cart.open]);
+
+  const status = storeStatus(settings, now);
+  // Estrutura de entrega desligada por padrão: sem taxa configurada e sem
+  // retirada habilitada, o checkout fica exatamente como era.
+  const pickup = settings.pickupEnabled === true && deliveryType === "retirada";
+  const deliveryFee = !pickup && settings.deliveryFee != null ? settings.deliveryFee : 0;
+  const showDeliveryOptions = settings.pickupEnabled === true;
+  const showDeliveryInfo = Boolean(settings.deliveryArea || settings.deliveryTime);
+  const orderTotal = cart.total + deliveryFee;
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -122,6 +142,10 @@ export function CartDrawer() {
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (cart.lines.length === 0) return;
+    if (!status.open) {
+      toast.error(`Loja fechada no momento. ${status.label.replace(/^Fechado · /, "")}.`);
+      return;
+    }
     submit.mutate({
       customer: { name: form.name, phone: form.phone },
       address: {
@@ -131,6 +155,7 @@ export function CartDrawer() {
         complement: form.complement,
       },
       payment: { method: form.payment, changeFor: form.changeFor },
+      deliveryType: pickup ? "retirada" : "entrega",
       notes: form.notes,
       items: cart.lines.map((l) => ({
         itemId: l.itemId,
@@ -196,11 +221,15 @@ export function CartDrawer() {
           <button
             type="submit"
             form="checkout-form"
-            disabled={submit.isPending}
+            disabled={submit.isPending || !status.open}
             data-testid="checkout-submit-button"
             className="glow w-full rounded-full bg-brand px-5 py-3.5 font-bold text-white transition hover:bg-brand-soft disabled:opacity-60"
           >
-            {submit.isPending ? "Enviando…" : `Finalizar pedido · ${brl(cart.total)}`}
+            {submit.isPending
+              ? "Enviando…"
+              : status.open
+                ? `Finalizar pedido · ${brl(orderTotal)}`
+                : status.label}
           </button>
         )
       }
@@ -266,6 +295,73 @@ export function CartDrawer() {
             })}
           </ul>
 
+          {!status.open && (
+            <p
+              data-testid="checkout-closed-warning"
+              className="flex items-start gap-2 rounded-xl border border-red-400/40 bg-red-500/10 p-4 text-sm text-red-200"
+            >
+              <Clock size={18} className="mt-0.5 shrink-0" />
+              <span>
+                {status.label}. Você pode montar o carrinho agora e finalizar quando a loja abrir.
+              </span>
+            </p>
+          )}
+
+          {(showDeliveryOptions || showDeliveryInfo || deliveryFee > 0) && (
+            <section className="space-y-3">
+              <h3 className="font-bold">Entrega</h3>
+              {showDeliveryOptions && (
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["entrega", "Entrega"],
+                      ["retirada", "Retirada no local"],
+                    ] as [DeliveryType, string][]
+                  ).map(([type, label]) => (
+                    <button
+                      key={type}
+                      type="button"
+                      aria-pressed={deliveryType === type}
+                      data-testid={`delivery-${type}`}
+                      onClick={() => setDeliveryType(type)}
+                      className={`rounded-xl border p-3 text-sm font-semibold transition ${
+                        deliveryType === type
+                          ? "border-brand bg-brand/10"
+                          : "border-line bg-chip hover:bg-panel-hover"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {showDeliveryInfo && !pickup && (
+                <p data-testid="checkout-delivery-info" className="text-sm text-muted">
+                  {[settings.deliveryArea, settings.deliveryTime].filter(Boolean).join(" · ")}
+                </p>
+              )}
+              {pickup && settings.storeAddress && (
+                <p className="text-sm text-muted">Retirar em: {settings.storeAddress}</p>
+              )}
+              {deliveryFee > 0 && (
+                <div className="space-y-1 text-sm">
+                  <p className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span>{brl(cart.total)}</span>
+                  </p>
+                  <p className="flex justify-between">
+                    <span>Taxa de entrega</span>
+                    <span>{brl(deliveryFee)}</span>
+                  </p>
+                  <p className="flex justify-between border-t border-line pt-2 font-bold">
+                    <span>Total</span>
+                    <span className="text-brand">{brl(orderTotal)}</span>
+                  </p>
+                </div>
+              )}
+            </section>
+          )}
+
           <section className="space-y-3">
             <h3 className="font-bold">Seus dados</h3>
             <Field label="Nome" id="co-name">
@@ -279,6 +375,7 @@ export function CartDrawer() {
             </Field>
           </section>
 
+          {!pickup && (
           <section className="space-y-3">
             <h3 className="font-bold">Endereço de entrega</h3>
             <Field label="Rua" id="co-street">
@@ -304,6 +401,7 @@ export function CartDrawer() {
                 value={form.complement} onChange={(e) => set("complement", e.target.value)} className={inputCls} />
             </Field>
           </section>
+          )}
 
           <section className="space-y-3">
             <h3 className="font-bold">Forma de pagamento</h3>
