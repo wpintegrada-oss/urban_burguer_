@@ -5,39 +5,90 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_PRODUCTS,
   DEFAULT_SETTINGS,
+  MENU_VERSION,
 } from "../../shared/menu";
 import { byOrder } from "../../shared/pricing";
 import { normalizeOpeningHours } from "../../shared/hours";
 import type { Addon, Category, Menu, MenuItem, Settings } from "../../shared/types";
 
-let seededOnce = false;
+let seedPromise: Promise<void> | null = null;
 
 /**
- * Na primeira vez, copia o cardápio inicial (shared/menu.ts) para o banco.
- * É idempotente ($setOnInsert nunca sobrescreve) e só roda enquanto a marca
- * "seeded" não existir — então apagar produtos depois NÃO os traz de volta.
+ * Garante que o banco esteja na versão atual do cardápio (MENU_VERSION).
+ *
+ * - Banco vazio: nasce já na versão atual, com as configurações padrão.
+ * - Banco em versão antiga: substitui categorias, produtos e adicionais
+ *   pelos novos padrões (cardápio real v2), preservando o documento de
+ *   configurações editado no painel (hero, PIX, horário etc.) e todos os
+ *   pedidos. Só preenche `deliveryArea` se estiver vazio.
+ * - Banco já na versão atual: não faz nada — edições futuras do painel
+ *   nunca são apagadas por esta migração.
+ *
+ * Idempotente e seguro sob concorrência: a substituição é feita com
+ * replaceOne+upsert por id e remoção dos ids que saíram, e a marca de
+ * versão só é gravada no fim. Se algo falhar no meio, a próxima chamada
+ * tenta de novo. Chamadas simultâneas na mesma instância compartilham a
+ * mesma promessa.
  */
-export async function ensureSeeded(): Promise<void> {
-  if (seededOnce) return;
+export function ensureSeeded(): Promise<void> {
+  if (!seedPromise) {
+    seedPromise = migrateMenu().catch((err) => {
+      seedPromise = null;
+      throw err;
+    });
+  }
+  return seedPromise;
+}
+
+async function replaceCollection(
+  db: Awaited<ReturnType<typeof getDb>>,
+  name: string,
+  items: { id: string }[],
+): Promise<void> {
+  const col = db.collection(name);
+  await col.bulkWrite(
+    items.map((it) => ({
+      replaceOne: { filter: { id: it.id }, replacement: { ...it }, upsert: true },
+    })),
+    { ordered: false },
+  );
+  await col.deleteMany({ id: { $nin: items.map((it) => it.id) } });
+}
+
+async function migrateMenu(): Promise<void> {
   const db = await getDb();
   const settings = db.collection("settings");
 
   const existing = await settings.findOne({ _id: "main" as never });
-  if (!existing?.seeded) {
-    const upserts = (items: { id: string }[]) =>
-      items.map((it) => ({
-        updateOne: { filter: { id: it.id }, update: { $setOnInsert: { ...it } }, upsert: true },
-      }));
-    await db.collection("categories").bulkWrite(upserts(DEFAULT_CATEGORIES), { ordered: false });
-    await db.collection("addons").bulkWrite(upserts(DEFAULT_ADDONS), { ordered: false });
-    await db.collection("products").bulkWrite(upserts(DEFAULT_PRODUCTS), { ordered: false });
-    await settings.updateOne(
-      { _id: "main" as never },
-      { $setOnInsert: { ...DEFAULT_SETTINGS }, $set: { seeded: true } },
-      { upsert: true },
-    );
-  }
-  seededOnce = true;
+  const currentVersion =
+    typeof existing?.menuVersion === "number" ? existing.menuVersion : 0;
+  if (existing?.seeded && currentVersion >= MENU_VERSION) return;
+
+  await replaceCollection(db, "categories", DEFAULT_CATEGORIES);
+  await replaceCollection(db, "addons", DEFAULT_ADDONS);
+  await replaceCollection(db, "products", DEFAULT_PRODUCTS);
+
+  const deliveryAreaVazia =
+    typeof existing?.deliveryArea !== "string" || existing.deliveryArea.trim() === "";
+  // Sem deliveryArea aqui: ela vai no $set abaixo (o MongoDB não aceita o
+  // mesmo campo em $setOnInsert e $set na mesma operação).
+  const { deliveryArea: _deliveryAreaPadrao, ...settingsPadrao } = DEFAULT_SETTINGS;
+  await settings.updateOne(
+    { _id: "main" as never },
+    {
+      // Banco vazio nasce com as configurações padrão; banco existente
+      // mantém tudo o que foi editado no painel.
+      $setOnInsert: { ...settingsPadrao },
+      $set: {
+        seeded: true,
+        menuVersion: MENU_VERSION,
+        ...(deliveryAreaVazia
+          ? { deliveryArea: DEFAULT_SETTINGS.deliveryArea }
+          : {}),
+      },
+    },
+    { upsert: true },
+  );
 }
 
 const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
