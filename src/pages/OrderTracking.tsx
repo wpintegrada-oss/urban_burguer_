@@ -97,7 +97,26 @@ export default function OrderTracking() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 flex justify-between border-t border-line pt-3 font-bold">
+              {data.deliveryType === "retirada" && (
+                <p className="mt-3 text-sm text-muted">Retirada no local</p>
+              )}
+              {data.deliveryFee > 0 && (
+                <>
+                  <p className="mt-3 flex justify-between border-t border-line pt-3 text-sm">
+                    <span>Subtotal</span>
+                    <span>{brl(data.subtotal)}</span>
+                  </p>
+                  <p className="mt-1 flex justify-between text-sm">
+                    <span>Taxa de entrega</span>
+                    <span>{brl(data.deliveryFee)}</span>
+                  </p>
+                </>
+              )}
+              <p
+                className={`flex justify-between font-bold ${
+                  data.deliveryFee > 0 ? "mt-2" : "mt-3 border-t border-line pt-3"
+                }`}
+              >
                 <span>Total · {PAYMENT_LABEL[data.paymentMethod]}</span>
                 <span className="text-brand">{brl(data.total)}</span>
               </p>

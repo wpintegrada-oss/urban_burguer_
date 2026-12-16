@@ -279,9 +279,21 @@ function OrdersTab({ pin, onLogout, storeName, instagram }: { pin: string; onLog
                   <MessageCircle size={14} /> {o.customer.phone}
                 </a>
                 <p className="text-muted">
-                  {o.address.street}, {o.address.number} — {o.address.neighborhood}
-                  {o.address.complement && ` (${o.address.complement})`}
+                  {o.deliveryType === "retirada" ? (
+                    "Retirada no local"
+                  ) : (
+                    <>
+                      {o.address.street}, {o.address.number} — {o.address.neighborhood}
+                      {o.address.complement && ` (${o.address.complement})`}
+                    </>
+                  )}
                 </p>
+                {o.deliveryFee > 0 && (
+                  <p className="text-muted">
+                    Subtotal {brl(o.subtotal ?? o.total - o.deliveryFee)} · Taxa de entrega{" "}
+                    {brl(o.deliveryFee)}
+                  </p>
+                )}
                 <p className="text-muted">
                   {PAYMENT_LABEL[o.payment.method]}
                   {o.payment.changeFor && ` · troco para ${o.payment.changeFor}`}
