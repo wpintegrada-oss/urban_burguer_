@@ -1,10 +1,18 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { handleWhatsAppMessage, type IncomingMessage } from "../_lib/whatsappBot";
 import { maskPhone } from "../_lib/whatsappApi";
 
 /**
  * Webhook da Meta Cloud API oficial do WhatsApp (MVP atendimento + link).
+ *
+ * Web Handler da Vercel (GET/POST com Request/Response da Web API):
+ * `await request.text()` entrega o corpo bruto exato recebido, que é o
+ * que a Meta assinou em X-Hub-Signature-256. O handler anterior
+ * (VercelRequest + `export const config = { api: { bodyParser: false } }`,
+ * padrão do Next num projeto Vite) dependia de o @vercel/node não parsear
+ * o JSON; quando ele parseava, o fallback JSON.stringify(req.body)
+ * re-serializava bytes diferentes dos assinados e o HMAC nunca batia
+ * (403 "assinatura inválida" no Teste da Meta, 16/12/2026).
  *
  * Variáveis de ambiente na Vercel (nomes apenas; valores nunca no código):
  * - WHATSAPP_VERIFY_TOKEN    token que o Welson cria e cola também na Meta
@@ -17,26 +25,14 @@ import { maskPhone } from "../_lib/whatsappApi";
  * só funciona depois de configurar Meta + variáveis na Vercel.
  */
 
-// Corpo bruto para validar a assinatura HMAC da Meta.
-export const config = { api: { bodyParser: false } };
-
-async function rawBody(req: VercelRequest): Promise<string> {
-  const body = (req as { body?: unknown }).body;
-  if (typeof body === "string") return body;
-  if (body && typeof body === "object") {
-    // Fallback se a plataforma já tiver convertido o JSON: re-serializa.
-    // A assinatura pode não bater em casos raros de escape unicode; o
-    // caminho principal é o corpo bruto com bodyParser desligado acima.
-    return JSON.stringify(body);
-  }
-  const chunks: Buffer[] = [];
-  for await (const chunk of req as AsyncIterable<Buffer | string>) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks).toString("utf8");
+function json(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
 }
 
-function validSignature(raw: string, header: string | undefined): boolean {
+function validSignature(raw: string, header: string | null): boolean {
   const secret = process.env.WHATSAPP_APP_SECRET;
   if (!secret) return true; // sem segredo configurado, não bloqueia (ativação pendente)
   if (!header?.startsWith("sha256=")) return false;
@@ -118,37 +114,37 @@ function extractMessages(payload: unknown): IncomingMessage[] {
   return out;
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // Verificação do webhook na Meta (GET com hub.challenge).
-  if (req.method === "GET") {
-    const mode = req.query["hub.mode"];
-    const token = req.query["hub.verify_token"];
-    const challenge = req.query["hub.challenge"];
-    const expected = process.env.WHATSAPP_VERIFY_TOKEN;
-    if (mode === "subscribe" && expected && token === expected && challenge) {
-      return res.status(200).send(Array.isArray(challenge) ? challenge[0] : challenge);
-    }
-    return res.status(403).json({ error: "Verificação recusada" });
+// Verificação do webhook na Meta (GET com hub.challenge).
+export async function GET(request: Request): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  const mode = params.get("hub.mode");
+  const token = params.get("hub.verify_token");
+  const challenge = params.get("hub.challenge");
+  const expected = process.env.WHATSAPP_VERIFY_TOKEN;
+  if (mode === "subscribe" && expected && token === expected && challenge) {
+    return new Response(challenge, {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+    });
   }
+  return json({ error: "Verificação recusada" }, 403);
+}
 
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "GET, POST");
-    return res.status(405).json({ error: "Método não permitido" });
-  }
-
+export async function POST(request: Request): Promise<Response> {
   try {
-    const raw = await rawBody(req);
-    const signature = req.headers["x-hub-signature-256"];
-    if (!validSignature(raw, Array.isArray(signature) ? signature[0] : signature)) {
+    // Corpo bruto exato, antes de qualquer parse: é sobre estes bytes
+    // que a Meta calculou o X-Hub-Signature-256.
+    const raw = await request.text();
+    if (!validSignature(raw, request.headers.get("x-hub-signature-256"))) {
       console.warn("WhatsApp webhook: assinatura inválida, evento recusado.");
-      return res.status(403).json({ error: "Assinatura inválida" });
+      return json({ error: "Assinatura inválida" }, 403);
     }
 
     let payload: unknown;
     try {
       payload = JSON.parse(raw);
     } catch {
-      return res.status(400).json({ error: "JSON inválido" });
+      return json({ error: "JSON inválido" }, 400);
     }
 
     const messages = extractMessages(payload);
@@ -164,7 +160,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         );
       }
     }
-    return res.status(200).json({ ok: true });
+    return json({ ok: true }, 200);
   } catch (err) {
     console.error(
       "WhatsApp webhook erro:",
@@ -172,6 +168,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     );
     // 200 mesmo em erro interno evita retry em massa da Meta; a
     // idempotência protege contra duplicidade quando houver retry.
-    return res.status(200).json({ ok: true });
+    return json({ ok: true }, 200);
   }
 }
