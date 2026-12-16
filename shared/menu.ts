@@ -38,9 +38,19 @@ export const DEFAULT_SETTINGS: Settings = {
   whatsappNumber: "5586998166138",
   whatsappDisplay: "(86) 99816-6138",
   instagram: "urbanburguer__the",
-  hours: "",
+  hours: "terça a domingo, das 18h às 23h",
   pixKey: "",
   pixQr: "",
+  // Horário estruturado (selo aberto/fechado). O banco/painel manda no site
+  // ao vivo; isto aqui é só carga inicial/reserva.
+  openingHours: { days: [0, 2, 3, 4, 5, 6], openTime: "18:00", closeTime: "23:00" },
+  // Estrutura de entrega DESLIGADA: sem taxa/tempo/área/retirada/endereço
+  // inventados. Ligar só com os dados reais, pelo painel (aba Loja).
+  deliveryFee: null,
+  deliveryTime: "",
+  deliveryArea: "",
+  pickupEnabled: false,
+  storeAddress: "",
 };
 
 const cat = (id: string, name: string, icon: IconName, description: string): Omit<Category, "order" | "active"> => ({

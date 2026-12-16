@@ -24,10 +24,14 @@ export function buildOrderMessage(order: Order): string {
   lines.push("");
   lines.push(`*Cliente:* ${order.customer.name}`);
   lines.push(`*Telefone:* ${order.customer.phone}`);
-  const a = order.address;
-  lines.push(
-    `*Endereço:* ${a.street}, ${a.number} — ${a.neighborhood}${a.complement ? ` (${a.complement})` : ""}`,
-  );
+  if (order.deliveryType === "retirada") {
+    lines.push("*Retirada no local*");
+  } else {
+    const a = order.address;
+    lines.push(
+      `*Endereço:* ${a.street}, ${a.number} — ${a.neighborhood}${a.complement ? ` (${a.complement})` : ""}`,
+    );
+  }
   lines.push("");
   lines.push("*Itens:*");
   for (const it of order.items) {
@@ -36,6 +40,11 @@ export function buildOrderMessage(order: Order): string {
     if (it.obs) lines.push(`   Obs: ${it.obs}`);
   }
   lines.push("");
+  // Taxa só aparece quando configurada/cobrada; desligada, mensagem igual à de antes.
+  if (order.deliveryFee > 0) {
+    lines.push(`*Subtotal:* ${brl(order.subtotal ?? order.total - order.deliveryFee)}`);
+    lines.push(`*Taxa de entrega:* ${brl(order.deliveryFee)}`);
+  }
   lines.push(`*Total:* ${brl(order.total)}`);
   let pay = `*Pagamento:* ${PAYMENT_LABEL[order.payment.method]}`;
   if (order.payment.method === "dinheiro" && order.payment.changeFor) {
