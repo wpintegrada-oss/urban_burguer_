@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { handleWhatsAppMessage, type IncomingMessage } from "../_lib/whatsappBot";
-import { maskPhone } from "../_lib/whatsappApi";
+import { maskPhone, phoneLast4 } from "../_lib/whatsappApi";
 
 /**
  * Webhook da Meta Cloud API oficial do WhatsApp (MVP atendimento + link).
@@ -68,7 +68,7 @@ function extractMessages(payload: unknown): IncomingMessage[] {
           metadata?: { phone_number_id?: string; display_phone_number?: string };
           contacts?: { wa_id?: string; profile?: { name?: string } }[];
           messages?: MetaMessage[];
-          // statuses (entregue/lido) são ignorados de propósito
+          // statuses são logados à parte (logDeliveryStatuses), sem responder
         };
       }[];
     }[];
@@ -114,6 +114,85 @@ function extractMessages(payload: unknown): IncomingMessage[] {
   return out;
 }
 
+interface MetaStatus {
+  id?: string;
+  status?: string;
+  recipient_id?: string;
+  errors?: { code?: number | string; title?: string; message?: string }[];
+}
+
+/**
+ * Log seguro dos eventos `statuses` (sent/delivered/read/failed).
+ * Só diagnóstico de entrega: não responde, não guarda conversa e nunca
+ * loga telefone completo, id inteiro, token ou payload. Recipient só
+ * nos 4 últimos dígitos; erro só code/title/message truncados, com
+ * sequências longas de dígitos mascaradas.
+ */
+function logDeliveryStatuses(payload: unknown): void {
+  const root = payload as {
+    entry?: {
+      changes?: {
+        field?: string;
+        value?: {
+          metadata?: { phone_number_id?: string };
+          statuses?: MetaStatus[];
+        };
+      }[];
+    }[];
+  };
+  const expectedPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  for (const entry of root.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      if (change.field && change.field !== "messages") continue;
+      const value = change.value;
+      if (!value?.statuses?.length) continue;
+      if (
+        expectedPhoneId &&
+        value.metadata?.phone_number_id &&
+        value.metadata.phone_number_id !== expectedPhoneId
+      ) {
+        continue; // evento de outro número/WABA
+      }
+      for (const s of value.statuses) {
+        const parts: string[] = [];
+        if (typeof s.status === "string" && s.status) {
+          parts.push(`status=${s.status.slice(0, 40)}`);
+        }
+        if (typeof s.recipient_id === "string" && s.recipient_id) {
+          parts.push(`recipient=${phoneLast4(s.recipient_id)}`);
+        }
+        if (typeof s.id === "string" && s.id.length > 12) {
+          parts.push(`id=${s.id.slice(0, 6)}***${s.id.slice(-6)}`);
+        }
+        for (const e of (s.errors ?? []).slice(0, 3)) {
+          if (typeof e.code === "number" || typeof e.code === "string") {
+            parts.push(`error_code=${String(e.code).slice(0, 20)}`);
+          }
+          if (typeof e.title === "string" && e.title) {
+            const safeTitle = e.title
+              .replace(/\d{8,}/g, "***")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 120);
+            if (safeTitle) parts.push(`error_title="${safeTitle}"`);
+          }
+          if (typeof e.message === "string" && e.message) {
+            const safeMessage = e.message
+              .replace(/\d{8,}/g, "***")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 200);
+            if (safeMessage) parts.push(`error_message="${safeMessage}"`);
+          }
+        }
+        if (parts.length) {
+          console.info(`WhatsApp status entrega: ${parts.join(", ")}`);
+        }
+      }
+    }
+  }
+}
+
 // Verificação do webhook na Meta (GET com hub.challenge).
 export async function GET(request: Request): Promise<Response> {
   const params = new URL(request.url).searchParams;
@@ -147,6 +226,9 @@ export async function POST(request: Request): Promise<Response> {
       return json({ error: "JSON inválido" }, 400);
     }
 
+    // Status de entrega primeiro (só log): é o rastro de sent/delivered/
+    // read/failed das respostas que a Graph API aceitou.
+    logDeliveryStatuses(payload);
     const messages = extractMessages(payload);
     // Processa antes de responder: função serverless pode congelar após o
     // 200. O volume do MVP é baixo e cada mensagem é idempotente.
