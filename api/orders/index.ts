@@ -18,7 +18,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // POST /api/orders — cliente cria um pedido
     if (req.method === "POST") {
       // Preços e disponibilidade vêm sempre do cardápio ATIVO no banco.
-      const parsed = validateOrder(req.body, indexMenu(await loadMenu(true)));
+      // As settings vão junto: horário (recusa fora do expediente) e entrega.
+      const menu = await loadMenu(true);
+      const parsed = validateOrder(req.body, indexMenu(menu), menu.settings);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
 
       const col = await ordersCollection();

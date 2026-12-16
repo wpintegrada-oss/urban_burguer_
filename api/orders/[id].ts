@@ -6,12 +6,17 @@ import { STATUS_IDS } from "../../shared/menu";
 import type { Order, OrderStatus, PublicOrder } from "../../shared/types";
 
 function toPublic(o: Order): PublicOrder {
+  // Pedidos antigos não têm os campos de entrega: padrão entrega, taxa 0.
+  const deliveryFee = typeof o.deliveryFee === "number" ? o.deliveryFee : 0;
   return {
     id: o.id,
     status: o.status,
     firstName: o.customer.name.split(" ")[0],
     paymentMethod: o.payment.method,
     items: o.items,
+    deliveryType: o.deliveryType === "retirada" ? "retirada" : "entrega",
+    subtotal: typeof o.subtotal === "number" ? o.subtotal : o.total - deliveryFee,
+    deliveryFee,
     total: o.total,
     createdAt: o.createdAt,
     updatedAt: o.updatedAt,
