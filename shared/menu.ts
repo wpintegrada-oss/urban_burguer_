@@ -12,10 +12,16 @@ import type {
 export type { Addon, Category, MenuItem } from "./types";
 
 // ──────────────────────────────────────────────────────────────────────────
-// CARDÁPIO INICIAL. Estes dados só são usados para preencher o banco na
-// primeira vez que o site abre (e como reserva se o servidor estiver fora).
-// Depois disso, tudo é editado pelo painel /admin — não precisa mexer aqui.
+// CARDÁPIO REAL DO URBAN BURGUER (versão 2, 16/12/2026).
+// Transcrito do menu enviado por Welson, com confirmações dele:
+// bebidas Guaraná/Fanta R$ 6 e Coca/Coca Zero R$ 8; Combo O Padrinho e
+// Combo Clássico Bacon SEM batata. Estes dados preenchem o banco na
+// primeira vez e na migração de versão (api/_lib/menuStore.ts). Depois
+// disso, tudo é editado pelo painel /admin — não precisa mexer aqui.
 // ──────────────────────────────────────────────────────────────────────────
+
+/** Versão do cardápio. Subir este número força a migração no banco. */
+export const MENU_VERSION = 2;
 
 const IMG = {
   burgerA: "https://images.pexels.com/photos/18987002/pexels-photo-18987002.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
@@ -44,11 +50,11 @@ export const DEFAULT_SETTINGS: Settings = {
   // Horário estruturado (selo aberto/fechado). O banco/painel manda no site
   // ao vivo; isto aqui é só carga inicial/reserva.
   openingHours: { days: [0, 2, 3, 4, 5, 6], openTime: "18:00", closeTime: "23:00" },
-  // Estrutura de entrega DESLIGADA: sem taxa/tempo/área/retirada/endereço
-  // inventados. Ligar só com os dados reais, pelo painel (aba Loja).
+  // Taxa sem valor inventado: o menu diz para consultar no ato do pedido.
+  // deliveryFee continua null (desligada); só o texto é exibido.
   deliveryFee: null,
   deliveryTime: "",
-  deliveryArea: "",
+  deliveryArea: "Taxa de entrega: consulte no ato do pedido",
   pickupEnabled: false,
   storeAddress: "",
 };
@@ -61,137 +67,282 @@ const cat = (id: string, name: string, icon: IconName, description: string): Omi
 });
 
 export const DEFAULT_CATEGORIES: Category[] = [
-  cat("especiais", "Especiais", "Flame", "Burgers artesanais exclusivos com blend premium e molhos especiais da casa"),
-  cat("classicos", "Clássicos", "Award", "Receitas icônicas consagradas com sabor inconfundível"),
-  cat("tradicionais", "Tradicionais", "UtensilsCrossed", "Os favoritos de sempre preparados com carinho e agilidade"),
-  cat("combos-especiais", "Combos Especiais", "Sparkles", "Burger Especial + Batata Frita Crocante + Bebida Gelada"),
-  cat("combos-tradicionais", "Combos Tradicionais", "Layers", "Burger Tradicional + Acompanhamento + Refrigerante"),
+  cat("especiais", "Especiais", "Flame", "Burgers artesanais da casa, com blend 130g e molhos especiais"),
+  cat("classicos", "Clássicos", "Award", "Receitas da casa com blend 130g e sabor inconfundível"),
+  cat("tradicionais", "Tradicionais", "UtensilsCrossed", "Os favoritos de sempre, com blend 90g e maionese da casa"),
+  cat("combos-especiais", "Combos Especiais", "Sparkles", "Burger da casa acompanhado de bebida gelada"),
+  cat("combos-tradicionais", "Combos Tradicionais", "Layers", "Burger tradicional com refrigerante lata"),
   cat("porcoes", "Porções", "Boxes", "Petiscos perfeitos para compartilhar ou saborear sozinho"),
-  cat("batatas-recheadas", "Batatas Recheadas", "Zap", "Batatas rústicas com cheddar cremoso, bacon crocante e muito mais"),
-  cat("bebidas", "Bebidas", "GlassWater", "Refrigerantes, sucos, cervejas e águas bem geladas"),
+  cat("batatas-recheadas", "Batatas Recheadas", "Zap", "Batatas recheadas bem servidas, a R$ 26"),
+  cat("bebidas", "Bebidas", "GlassWater", "Refrigerantes lata bem gelados"),
 ].map((c, i) => ({ ...c, order: (i + 1) * 10, active: true }));
 
 const addon = (id: string, name: string, price: number): Addon => ({ id, name, price, active: true });
 
+// Adicionais exatamente como no menu real (10 itens).
 export const DEFAULT_ADDONS: Addon[] = [
-  addon("carne-extra", "Blend Extra 150g", 9.0),
-  addon("bacon-extra", "Bacon Artesanal Extra", 5.0),
-  addon("cheddar-extra", "Cheddar Cremoso Extra", 4.5),
-  addon("queijo-gouda-extra", "Queijo Gouda Fatiado", 5.5),
-  addon("ovo", "Ovo Frito na Chapa", 3.0),
-  addon("cebola-caramelizada", "Cebola Caramelizada", 3.5),
-  addon("maionese-defumada", "Pote Maionese Defumada (50ml)", 3.5),
-  addon("molho-alho", "Pote Molho Especial de Alho (50ml)", 3.5),
-  addon("bacon-na-batata", "Turbinar com Bacon na Batata", 4.0),
-  addon("cheddar-na-batata", "Turbinar com Cheddar na Batata", 4.0),
-  // Adicionais citados nos itens mas que não estavam no catálogo original.
-  // Nomes e PREÇOS provisórios — ajuste pelo painel (aba Adicionais).
-  addon("molho-especial", "Pote Molho Especial da Casa (50ml)", 3.5),
-  addon("molho-defumado", "Pote Molho Defumado (50ml)", 3.5),
-  addon("queijo-extra", "Queijo Prato Extra", 4.0),
-  addon("cebola-roxa", "Cebola Roxa", 2.5),
-  addon("maionese-verde", "Pote Maionese Verde (50ml)", 3.5),
-  addon("turbinar-refrigerante", "Turbinar o Refrigerante", 3.0),
-  addon("dobro-de-bacon", "Dobro de Bacon", 5.0),
-  addon("molho-extra-alho", "Molho de Alho Extra (50ml)", 3.5),
-  addon("molho-extra-barbecue", "Molho Barbecue Extra (50ml)", 3.5),
+  addon("blend-carne-frango", "Blend de carne / blend de frango", 5.0),
+  addon("carne-desfiada", "Carne desfiada", 5.0),
+  addon("bacon", "Bacon", 3.0),
+  addon("queijo", "Queijo", 3.0),
+  addon("ovo", "Ovo", 2.0),
+  addon("salada", "Salada", 2.0),
+  addon("presunto", "Presunto", 2.0),
+  addon("calabresa", "Calabresa", 2.0),
+  addon("cebola-caramelizada", "Cebola caramelizada", 2.0),
+  addon("molho-da-casa", "Maionese da casa / molho da casa", 2.0),
 ];
 
 type RawItem = Omit<MenuItem, "order" | "active" | "badge" | "promoPrice" | "promoUntil"> & { badge?: string };
 
+// Adicionais pertinentes por tipo de item.
+const BURGER_ADDONS = [
+  "blend-carne-frango",
+  "carne-desfiada",
+  "bacon",
+  "queijo",
+  "ovo",
+  "salada",
+  "presunto",
+  "calabresa",
+  "cebola-caramelizada",
+  "molho-da-casa",
+];
+const PORCAO_ADDONS = ["carne-desfiada", "bacon", "queijo", "molho-da-casa"];
+
 const RAW_ITEMS: RawItem[] = [
+  // ── Especiais ──────────────────────────────────────────────────────────
   {
-    id: "esp-urban-monster",
+    id: "esp-o-chefao",
     categoryId: "especiais",
-    name: "Urban Monster",
-    price: 38.0,
-    description: "Pão brioche tostado na manteiga, 2x smash burgers 150g, queijo cheddar duplo derretido, bacon artesanal crocante, cebola caramelizada e maionese defumada da casa.",
-    image: IMG.burgerA,
-    badge: "Mais Pedido",
-    addons: ["carne-extra", "bacon-extra", "cheddar-extra", "ovo", "molho-especial"],
-  },
-  {
-    id: "esp-bacon-blaze",
-    categoryId: "especiais",
-    name: "Bacon Blaze",
+    name: "O Chefão",
     price: 34.0,
-    description: "Pão australiano, blend 180g grelhado no fogo, geleia de bacon picante, queijo gouda e crisp de cebola.",
-    image: IMG.burgerB,
-    badge: "Chef Especial",
-    addons: ["carne-extra", "bacon-extra", "queijo-gouda-extra", "molho-defumado"],
+    description: "Pão, 2 blends 130g, 2 queijos, 2 presunto, 2 ovos, calabresa, bacon, milho, salada, batata palha e molho da casa.",
+    image: IMG.burgerA,
+    addons: BURGER_ADDONS,
   },
   {
-    id: "clas-cheeseburger",
-    categoryId: "classicos",
-    name: "Classic Cheddar",
+    id: "esp-o-magnata",
+    categoryId: "especiais",
+    name: "O Magnata",
+    price: 32.0,
+    description: "Pão, blend 130g, queijo, presunto, ovo, salada e geleia de abacaxi da casa.",
+    image: IMG.burgerB,
+    addons: BURGER_ADDONS,
+  },
+  {
+    id: "esp-o-patrao",
+    categoryId: "especiais",
+    name: "O Patrão",
     price: 26.0,
-    description: "Pão com gergelim, blend 140g, dobro de cheddar cremoso, picles artesanal e molho barbecue.",
-    image: IMG.burgerA,
-    addons: ["bacon-extra", "cebola-roxa", "maionese-verde"],
-  },
-  {
-    id: "trad-x-salada",
-    categoryId: "tradicionais",
-    name: "X-Salada Tradicional",
-    price: 22.0,
-    description: "Pão de hambúrguer macio, carne artesanal 120g, queijo prato derretido, alface fresca, tomate e maionese artesanal.",
+    description: "Pão, blend 130g, queijo, presunto, ovo, salada, geleia de abacaxi com pimenta e maionese da casa.",
     image: IMG.burgerC,
-    addons: ["ovo", "bacon-extra", "queijo-extra"],
+    addons: BURGER_ADDONS,
   },
+  // ── Clássicos ──────────────────────────────────────────────────────────
   {
-    id: "combo-monster-fritas-refri",
-    categoryId: "combos-especiais",
-    name: "Combo Urban Monster",
-    price: 48.0,
-    description: "1x Urban Monster + 1x Batata Frita Individual Crocante + 1x Refrigerante Lata 350ml.",
-    image: IMG.burgerA,
-    badge: "Combo Campeão",
-    addons: ["bacon-na-batata", "cheddar-na-batata", "turbinar-refrigerante"],
-  },
-  {
-    id: "combo-classic-tarde",
-    categoryId: "combos-tradicionais",
-    name: "Combo Classic Duplo",
-    price: 38.0,
-    description: "1x Classic Cheddar + 1x Porção de Fritas + 1x Suco ou Refrigerante.",
-    image: IMG.burgerB,
-    addons: ["bacon-extra", "cheddar-extra"],
-  },
-  {
-    id: "porcao-batata-rustica",
-    categoryId: "porcoes",
-    name: "Batata Rústica da Casa",
+    id: "clas-o-padrinho",
+    categoryId: "classicos",
+    name: "O Padrinho",
     price: 22.0,
-    description: "Batatas cortadas à mão com alecrim e sal grosso, acompanha molho de alho tostado e maionese de páprica.",
+    description: "Pão, blend 130g, queijo, salada coleslaw, bacon e molho da casa.",
+    image: IMG.burgerB,
+    addons: BURGER_ADDONS,
+  },
+  {
+    id: "clas-o-comandante",
+    categoryId: "classicos",
+    name: "O Comandante",
+    price: 22.0,
+    description: "Pão, blend de frango 130g, queijo, calabresa, cebola caramelizada e molho da casa.",
+    image: IMG.burgerA,
+    addons: BURGER_ADDONS,
+  },
+  // ── Tradicionais ───────────────────────────────────────────────────────
+  {
+    id: "trad-o-classico-bacon",
+    categoryId: "tradicionais",
+    name: "O Clássico Bacon",
+    price: 15.0,
+    description: "Pão, blend 90g, queijo, bacon e maionese da casa.",
+    image: IMG.burgerC,
+    addons: BURGER_ADDONS,
+  },
+  {
+    id: "trad-o-classico-egg",
+    categoryId: "tradicionais",
+    name: "O Clássico Egg",
+    price: 14.0,
+    description: "Pão, blend 90g, queijo, ovo e maionese da casa.",
+    image: IMG.burgerA,
+    addons: BURGER_ADDONS,
+  },
+  {
+    id: "trad-o-classico-salad",
+    categoryId: "tradicionais",
+    name: "O Clássico Salad",
+    price: 13.0,
+    description: "Pão, blend 90g, queijo, alface, tomate e maionese da casa.",
+    image: IMG.burgerB,
+    addons: BURGER_ADDONS,
+  },
+  // ── Combos Especiais ───────────────────────────────────────────────────
+  {
+    id: "combo-o-magnata",
+    categoryId: "combos-especiais",
+    name: "Combo O Magnata",
+    price: 45.0,
+    description: "O Magnata + batata simples + guaraná lata.",
+    image: IMG.burgerC,
+    addons: BURGER_ADDONS,
+  },
+  {
+    id: "combo-o-padrinho",
+    categoryId: "combos-especiais",
+    name: "Combo O Padrinho",
+    price: 35.0,
+    description: "O Padrinho + Coca-Cola.",
+    image: IMG.burgerA,
+    addons: BURGER_ADDONS,
+  },
+  // ── Combos Tradicionais ────────────────────────────────────────────────
+  {
+    id: "combo-classico-bacon",
+    categoryId: "combos-tradicionais",
+    name: "Combo Clássico Bacon",
+    price: 23.0,
+    description: "O Clássico Bacon + guaraná lata.",
+    image: IMG.burgerB,
+    addons: BURGER_ADDONS,
+  },
+  {
+    id: "combo-classico-egg",
+    categoryId: "combos-tradicionais",
+    name: "Combo Clássico Egg",
+    price: 22.0,
+    description: "O Clássico Egg + batata pequena + Coca-Cola lata.",
+    image: IMG.burgerC,
+    addons: BURGER_ADDONS,
+  },
+  {
+    id: "combo-classico-salad",
+    categoryId: "combos-tradicionais",
+    name: "Combo Clássico Salad",
+    price: 21.0,
+    description: "O Clássico Salad + batata pequena + guaraná lata.",
+    image: IMG.burgerA,
+    addons: BURGER_ADDONS,
+  },
+  // ── Porções ────────────────────────────────────────────────────────────
+  {
+    id: "porcao-batata-simples",
+    categoryId: "porcoes",
+    name: "Batata simples",
+    price: 15.0,
+    description: "Porção de batata frita simples.",
     image: IMG.friesBasket,
-    addons: ["molho-extra-alho", "molho-extra-barbecue"],
+    addons: PORCAO_ADDONS,
   },
   {
-    id: "batata-cheddar-bacon",
-    categoryId: "batatas-recheadas",
-    name: "Batata Recheada Vulcão",
-    price: 28.0,
-    description: "Grande porção de batatas fritas cobertas por cascata de queijo cheddar cremoso e cubos de bacon dourados crocantes.",
+    id: "porcao-batata-bacon-cheddar",
+    categoryId: "porcoes",
+    name: "Batata com bacon e cheddar",
+    price: 22.0,
+    description: "Batata frita com bacon e cheddar.",
     image: IMG.friesLoaded,
-    badge: "Mais Pedida",
-    addons: ["dobro-de-bacon", "cheddar-extra"],
+    addons: PORCAO_ADDONS,
   },
   {
-    id: "bebida-coca-gelada",
+    id: "porcao-pasteizinhos",
+    categoryId: "porcoes",
+    name: "Porção de pasteizinhos (10 unid.)",
+    price: 18.0,
+    description: "Dez pasteizinhos para compartilhar.",
+    image: IMG.friesBasket,
+    addons: ["molho-da-casa"],
+  },
+  {
+    id: "porcao-tirinhas-de-frango",
+    categoryId: "porcoes",
+    name: "Tirinhas de frango",
+    price: 24.0,
+    description: "Porção de tirinhas de frango.",
+    image: IMG.friesLoaded,
+    addons: PORCAO_ADDONS,
+  },
+  // ── Batatas Recheadas ──────────────────────────────────────────────────
+  {
+    id: "batata-carne-requeijao",
+    categoryId: "batatas-recheadas",
+    name: "Carne e requeijão",
+    price: 26.0,
+    description: "Batata recheada com carne desfiada e requeijão cremoso.",
+    image: IMG.friesLoaded,
+    addons: PORCAO_ADDONS,
+  },
+  {
+    id: "batata-frango-bacon-queijo",
+    categoryId: "batatas-recheadas",
+    name: "Frango, bacon e queijo",
+    price: 26.0,
+    description: "Batata recheada com frango desfiado, bacon e queijo muçarela.",
+    image: IMG.friesBasket,
+    addons: PORCAO_ADDONS,
+  },
+  {
+    id: "batata-pizza",
+    categoryId: "batatas-recheadas",
+    name: "Pizza",
+    price: 26.0,
+    description: "Batata recheada com queijo, presunto e milho.",
+    image: IMG.friesLoaded,
+    addons: PORCAO_ADDONS,
+  },
+  // ── Bebidas (preços confirmados por Welson: Guaraná/Fanta R$ 6,
+  //    Coca/Coca Zero R$ 8) ──────────────────────────────────────────────
+  {
+    id: "bebida-guarana-lata",
     categoryId: "bebidas",
-    name: "Coca-Cola Lata 350ml",
-    price: 6.5,
-    description: "Lata geladíssima (Normal ou Zero Açúcar). Informe a preferência nas observações.",
+    name: "Guaraná lata",
+    price: 6.0,
+    description: "Refrigerante de guaraná em lata, bem gelado.",
     image: IMG.can,
     addons: [],
   },
   {
-    id: "bebida-guarana-antartica",
+    id: "bebida-coca-cola-lata",
     categoryId: "bebidas",
-    name: "Guaraná Antarctica 350ml",
-    price: 6.5,
-    description: "Lata gelada para acompanhar seu lanche.",
+    name: "Coca-Cola lata",
+    price: 8.0,
+    description: "Coca-Cola em lata, bem gelada.",
     image: IMG.colaIce,
+    addons: [],
+  },
+  {
+    id: "bebida-coca-cola-zero-lata",
+    categoryId: "bebidas",
+    name: "Coca-Cola Zero lata",
+    price: 8.0,
+    description: "Coca-Cola Zero em lata, bem gelada.",
+    image: IMG.colaIce,
+    addons: [],
+  },
+  {
+    id: "bebida-fanta-laranja-lata",
+    categoryId: "bebidas",
+    name: "Fanta Laranja lata",
+    price: 6.0,
+    description: "Fanta Laranja em lata, bem gelada.",
+    image: IMG.can,
+    addons: [],
+  },
+  {
+    id: "bebida-fanta-uva-lata",
+    categoryId: "bebidas",
+    name: "Fanta Uva lata",
+    price: 6.0,
+    description: "Fanta Uva em lata, bem gelada.",
+    image: IMG.can,
     addons: [],
   },
 ];
