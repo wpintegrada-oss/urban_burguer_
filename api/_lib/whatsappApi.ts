@@ -23,6 +23,51 @@ export function maskPhone(phone: string): string {
   return `${d.slice(0, 4)}***${d.slice(-2)}`;
 }
 
+/** Só os 4 últimos dígitos, para correlacionar entrega sem expor o número. */
+export function phoneLast4(phone: string): string {
+  const d = phone.replace(/\D/g, "");
+  return d.length >= 4 ? `***${d.slice(-4)}` : "***";
+}
+
+/** Id de mensagem truncado/mascarado: correlaciona sem guardar o id inteiro. */
+function maskMessageId(id: string): string {
+  return id.length <= 12 ? "***" : `${id.slice(0, 6)}***${id.slice(-6)}`;
+}
+
+/**
+ * Detalhe seguro do sucesso da Graph API para diagnóstico de entrega.
+ * A Meta aceitar o envio (HTTP 2xx) não prova que a mensagem chegou ao
+ * aparelho: o log guarda só HTTP, `messages[0].id` mascarado,
+ * `message_status` e `contacts[].wa_id` nos 4 últimos dígitos — nunca
+ * token, telefone completo, corpo inteiro ou texto da conversa. Os
+ * eventos `statuses` do webhook (sent/delivered/read/failed) completam
+ * o rastro no outro lado.
+ */
+async function graphSuccessDetail(res: Response): Promise<string> {
+  try {
+    const parsed: unknown = JSON.parse(await res.text());
+    const root = parsed as {
+      contacts?: { wa_id?: unknown }[];
+      messages?: { id?: unknown; message_status?: unknown }[];
+    } | null;
+    const parts: string[] = [];
+    const first = root?.messages?.[0];
+    if (typeof first?.id === "string" && first.id) {
+      parts.push(`id=${maskMessageId(first.id)}`);
+    }
+    if (typeof first?.message_status === "string" && first.message_status) {
+      parts.push(`message_status=${first.message_status.slice(0, 40)}`);
+    }
+    const waId = root?.contacts?.[0]?.wa_id;
+    if (typeof waId === "string" && waId) {
+      parts.push(`wa_id=${phoneLast4(waId)}`);
+    }
+    return parts.length ? ` (${parts.join(", ")})` : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Detalhe seguro do erro da Graph API para diagnóstico nos logs.
  * Extrai só código/mensagem/subcode/fbtrace_id do JSON de erro da Meta,
@@ -98,6 +143,12 @@ export async function sendWhatsAppText(to: string, body: string): Promise<boolea
       );
       return false;
     }
+    // Sucesso também é logado (só metadados seguros): sem isso, "a Meta
+    // aceitou mas o cliente não viu" fica sem rastro para diagnosticar.
+    const detail = await graphSuccessDetail(res);
+    console.info(
+      `WhatsApp send aceito: HTTP ${res.status} para ${phoneLast4(to)}${detail}`,
+    );
     return true;
   } catch (err) {
     console.error(
