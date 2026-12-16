@@ -23,6 +23,43 @@ export function maskPhone(phone: string): string {
   return `${d.slice(0, 4)}***${d.slice(-2)}`;
 }
 
+/**
+ * Detalhe seguro do erro da Graph API para diagnóstico nos logs.
+ * Extrai só código/mensagem/subcode/fbtrace_id do JSON de erro da Meta,
+ * truncado e sem token, telefone completo ou payload da conversa.
+ */
+async function graphErrorDetail(res: Response): Promise<string> {
+  try {
+    const parsed: unknown = JSON.parse(await res.text());
+    const error = (parsed as { error?: Record<string, unknown> } | null)?.error;
+    if (!error || typeof error !== "object") return "";
+    const parts: string[] = [];
+    if (typeof error.code === "number" || typeof error.code === "string") {
+      parts.push(`code=${String(error.code).slice(0, 20)}`);
+    }
+    if (
+      typeof error.error_subcode === "number" ||
+      typeof error.error_subcode === "string"
+    ) {
+      parts.push(`subcode=${String(error.error_subcode).slice(0, 20)}`);
+    }
+    if (typeof error.message === "string" && error.message) {
+      const safeMessage = error.message
+        .replace(/\d{8,}/g, "***")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 300);
+      if (safeMessage) parts.push(`message="${safeMessage}"`);
+    }
+    if (typeof error.fbtrace_id === "string" && error.fbtrace_id) {
+      parts.push(`fbtrace_id=${error.fbtrace_id.slice(0, 64)}`);
+    }
+    return parts.length ? ` (${parts.join(", ")})` : "";
+  } catch {
+    return "";
+  }
+}
+
 export async function sendWhatsAppText(to: string, body: string): Promise<boolean> {
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
@@ -53,8 +90,12 @@ export async function sendWhatsAppText(to: string, body: string): Promise<boolea
       },
     );
     if (!res.ok) {
-      // Não logar corpo da resposta (pode conter dados da conversa).
-      console.error(`WhatsApp send falhou: HTTP ${res.status} para ${maskPhone(to)}`);
+      // Só o detalhe seguro do erro (código/mensagem/subcode/fbtrace_id);
+      // nunca corpo inteiro, token, telefone completo ou payload.
+      const detail = await graphErrorDetail(res);
+      console.error(
+        `WhatsApp send falhou: HTTP ${res.status} para ${maskPhone(to)}${detail}`,
+      );
       return false;
     }
     return true;
